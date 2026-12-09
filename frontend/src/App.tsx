@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 
 type IconName =
   | 'grid'
@@ -354,7 +354,7 @@ function Logo() {
 export default function App() {
   const [page, setPage] = useState('Overview')
   const [sidebar, setSidebar] = useState(false)
-  const Current = page === 'Overview' ? Overview : page === 'Traffic Analysis' ? TrafficAnalysis : page === 'Intrusion Detection' ? IntrusionDetection : page === 'Test Network Traffic' ? TestTraffic : page === 'Model Performance' ? ModelPerformance : page === 'Detection History' ? DetectionHistory : SettingsPage
+  const Current = page === 'Traffic Analysis' ? TrafficAnalysis : page === 'Intrusion Detection' ? IntrusionDetection : page === 'Test Network Traffic' ? TestTraffic : page === 'Model Performance' ? ModelPerformance : page === 'Detection History' ? DetectionHistory : SettingsPage
   const go = (p: string) => { setPage(p); setSidebar(false); window.scrollTo({ top: 0, behavior: 'smooth' }) }
   return <div className="app-shell">
     {sidebar && <div className="mobile-overlay" onClick={() => setSidebar(false)} />}
@@ -366,7 +366,9 @@ export default function App() {
     </aside>
     <div className="main-shell">
       <header className="topbar"><div className="top-title"><button className="menu-button" onClick={() => setSidebar(true)}><Icon name="menu" /></button><div><span>Dashboard <b>/</b></span><strong>{page}</strong></div></div><div className="top-actions"><div className="global-search"><Icon name="search" /><input placeholder="Search records, attacks..." /><kbd>⌘ K</kbd></div><button className="date-button"><Icon name="calendar" /><span>May 12 – May 18, 2025</span></button><button className="notification"><Icon name="bell" /><i /></button><div className="top-avatar">AM</div></div></header>
-      <main><Current {...(page === 'Overview' ? { go } : {})} /></main>
+      <main>
+      {page === 'Overview' ? <Overview go={go} /> : <Current />}
+      </main>
     </div>
   </div>
 }

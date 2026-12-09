@@ -1,0 +1,10 @@
+{
+  "description": "Analyze network traffic with machine learning to identify suspicious activity and attack types, review model performance, and explore detection history.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
