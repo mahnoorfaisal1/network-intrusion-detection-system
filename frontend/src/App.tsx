@@ -234,46 +234,918 @@ const groups = [
   ['Connection Behavior', 'Behavioral and historical connection signals', ['Connection count', 'Same service rate', 'Recent destination count']],
 ] as const
 
+
+
+
+
 function TestTraffic() {
   const [mode, setMode] = useState<'upload' | 'manual'>('upload')
   const [file, setFile] = useState<File | null>(null)
   const [running, setRunning] = useState(false)
-  const [result, setResult] = useState(false)
-  const [open, setOpen] = useState(0)
+  const [result, setResult] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [progress, setProgress] = useState('')
+  const [options, setOptions] = useState<any>(null)
+  const [manualRecord, setManualRecord] = useState<Record<string, string>>({})
+  const [loadingOptions, setLoadingOptions] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
-  const run = () => { setRunning(true); setResult(false); window.setTimeout(() => { setRunning(false); setResult(true) }, 1300) }
+
+  const numericalFields = [
+    'dur', 'spkts', 'dpkts', 'sbytes', 'dbytes', 'rate',
+    'sttl', 'dttl', 'sload', 'dload', 'sloss', 'dloss',
+    'sinpkt', 'dinpkt', 'sjit', 'djit', 'swin', 'stcpb',
+    'dtcpb', 'dwin', 'tcprtt', 'synack', 'ackdat', 'smean',
+    'dmean', 'trans_depth', 'response_body_len', 'ct_srv_src',
+    'ct_state_ttl', 'ct_dst_ltm', 'ct_src_dport_ltm',
+    'ct_dst_sport_ltm', 'ct_dst_src_ltm', 'ct_ftp_cmd',
+    'ct_flw_http_mthd', 'ct_src_ltm', 'ct_srv_dst'
+  ]
+
+  const binaryFields = ['is_ftp_login', 'is_sm_ips_ports']
+
+  const featureGroups = [
+    {
+      title: 'Packet Statistics',
+      description: 'Packet counts, sizes and packet loss',
+      fields: [
+        'spkts', 'dpkts', 'sbytes', 'dbytes',
+        'smean', 'dmean', 'sloss', 'dloss'
+      ]
+    },
+    {
+      title: 'Traffic Rates',
+      description: 'Network throughput and transfer rates',
+      fields: ['rate', 'sload', 'dload']
+    },
+    {
+      title: 'Timing & Latency',
+      description: 'Connection duration, intervals and jitter',
+      fields: [
+        'dur', 'sinpkt', 'dinpkt', 'sjit',
+        'djit', 'tcprtt', 'synack', 'ackdat'
+      ]
+    },
+    {
+      title: 'TCP Information',
+      description: 'TTL, TCP windows and sequence numbers',
+      fields: [
+        'sttl', 'dttl', 'swin', 'dwin', 'stcpb', 'dtcpb'
+      ]
+    },
+    {
+      title: 'Connection Behaviour',
+      description: 'Connection patterns and application activity',
+      fields: [
+        'trans_depth', 'response_body_len', 'ct_srv_src',
+        'ct_state_ttl', 'ct_dst_ltm', 'ct_src_dport_ltm',
+        'ct_dst_sport_ltm', 'ct_dst_src_ltm', 'ct_ftp_cmd',
+        'ct_flw_http_mthd', 'ct_src_ltm', 'ct_srv_dst'
+      ]
+    }
+  ]
+
+  const categoricalLabels: Record<string, string> = {
+    proto: 'Network Protocol',
+    service: 'Network Service',
+    state: 'Connection State'
+  }
+
+  const fieldLabels: Record<string, string> = {
+    dur: 'Connection Duration',
+    spkts: 'Source Packets',
+    dpkts: 'Destination Packets',
+    sbytes: 'Source Bytes',
+    dbytes: 'Destination Bytes',
+    rate: 'Traffic Rate',
+    sttl: 'Source TTL',
+    dttl: 'Destination TTL',
+    sload: 'Source Load',
+    dload: 'Destination Load',
+    sloss: 'Source Packet Loss',
+    dloss: 'Destination Packet Loss',
+    sinpkt: 'Source Inter-packet Time',
+    dinpkt: 'Destination Inter-packet Time',
+    sjit: 'Source Jitter',
+    djit: 'Destination Jitter',
+    swin: 'Source TCP Window',
+    stcpb: 'Source TCP Base',
+    dtcpb: 'Destination TCP Base',
+    dwin: 'Destination TCP Window',
+    tcprtt: 'TCP Round Trip Time',
+    synack: 'SYN-ACK Time',
+    ackdat: 'ACK Data Time',
+    smean: 'Mean Source Packet Size',
+    dmean: 'Mean Destination Packet Size',
+    trans_depth: 'Transaction Depth',
+    response_body_len: 'Response Body Length',
+    ct_srv_src: 'Service to Source Count',
+    ct_state_ttl: 'State TTL Count',
+    ct_dst_ltm: 'Destination Last Time',
+    ct_src_dport_ltm: 'Source Destination Port Count',
+    ct_dst_sport_ltm: 'Destination Source Port Count',
+    ct_dst_src_ltm: 'Destination Source Count',
+    ct_ftp_cmd: 'FTP Commands',
+    ct_flw_http_mthd: 'HTTP Methods',
+    ct_src_ltm: 'Source Last Time',
+    ct_srv_dst: 'Service to Destination Count'
+  }
+
+  const categoricalCount = Object.keys(options?.categorical || {}).length
+
+  const totalFields =
+    numericalFields.length + binaryFields.length + categoricalCount
+
+  const completedFields =
+    numericalFields.filter(field => manualRecord[field] !== '' && manualRecord[field] !== undefined).length +
+    Object.keys(options?.categorical || {}).filter(field => manualRecord[field] !== undefined && manualRecord[field] !== '').length +
+    binaryFields.filter(field => manualRecord[field] !== undefined).length
+
+  const exportCSV = () => {
+    if (!result?.all_predictions?.length) return
+
+    const headers = [
+      'record',
+      'binary_label',
+      'classification',
+      'attack_probability',
+      'binary_confidence',
+      'attack_category',
+      'multiclass_confidence'
+    ]
+
+    const rows = result.all_predictions.map((prediction: any) =>
+      headers.map(header => {
+        const value = prediction[header]
+        return value === null || value === undefined ? '' : String(value)
+      })
+    )
+
+    const csv = [
+      headers.join(','),
+      ...rows.map((row: string[]) =>
+        row.map(value => `"${value.replace(/"/g, '""')}"`).join(',')
+      )
+    ].join('\r\n')
+
+    const blob = new Blob(['\uFEFF' + csv], {
+      type: 'text/csv;charset=utf-8;'
+    })
+
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'NEXUS_NIDS_Prediction_Results.csv'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  }
+
+  const loadOptions = async () => {
+    if (options) return
+
+    setLoadingOptions(true)
+    setError('')
+
+    try {
+      const response = await fetch(
+        'http://127.0.0.1:8000/manual-options'
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.detail || 'Could not load input options.')
+      }
+
+      setOptions(data)
+
+      const initial: Record<string, string> = {}
+
+      Object.entries(data.categorical).forEach(
+        ([field, values]: [string, any]) => {
+          initial[field] = values[0] || ''
+        }
+      )
+
+      numericalFields.forEach(field => {
+        initial[field] = ''
+      })
+
+      binaryFields.forEach(field => {
+        initial[field] = '0'
+      })
+
+      setManualRecord(initial)
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not load options.'
+      )
+    } finally {
+      setLoadingOptions(false)
+    }
+  }
+
+  const updateField = (field: string, value: string) => {
+    setManualRecord(previous => ({
+      ...previous,
+      [field]: value
+    }))
+  }
+
+  const runManual = async () => {
+    setRunning(true)
+    setResult(null)
+    setError('')
+
+    try {
+      const missing = numericalFields.filter(
+        field =>
+          manualRecord[field] === '' ||
+          manualRecord[field] === undefined
+      )
+
+      if (missing.length > 0) {
+        throw new Error(
+          `Please fill in all numerical fields. Missing: ${missing.join(', ')}`
+        )
+      }
+
+      const record: Record<string, string | number> = {}
+
+      numericalFields.forEach(field => {
+        const value = Number(manualRecord[field])
+
+        if (!Number.isFinite(value)) {
+          throw new Error(`${field} must be a valid number.`)
+        }
+
+        record[field] = value
+      })
+
+      Object.keys(options.categorical).forEach(field => {
+        record[field] = manualRecord[field]
+      })
+
+      binaryFields.forEach(field => {
+        record[field] = Number(manualRecord[field])
+      })
+
+      const response = await fetch(
+        'http://127.0.0.1:8000/predict-manual',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ record })
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === 'string'
+            ? data.detail
+            : JSON.stringify(data.detail)
+        )
+      }
+
+      setResult({
+        ...data,
+        predictions: data.predictions,
+        all_predictions: data.predictions
+      })
+
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Prediction failed.'
+      )
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const run = async () => {
+    if (!file) return
+
+    setRunning(true)
+    setResult(null)
+    setError('')
+    setProgress('Reading CSV...')
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+
+    try {
+      reader = file.stream().getReader()
+      const decoder = new TextDecoder()
+
+      let buffer = ''
+      let hasIndex = false
+      let firstLine = true
+      let batch: number[][] = []
+
+      let totalRecords = 0
+      let attackCount = 0
+      let normalCount = 0
+
+      const categoryCounts: Record<string, number> = {}
+      const samplePredictions: any[] = []
+      const allPredictions: any[] = []
+
+      const sendBatch = async () => {
+        if (batch.length === 0) return
+
+        const response = await fetch(
+          'http://127.0.0.1:8000/predict',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ records: batch })
+          }
+        )
+
+        const data = await response.json()
+        console.log('API PREDICTIONS:', data.predictions.slice(0, 5))
+
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === 'string'
+              ? data.detail
+              : JSON.stringify(data.detail)
+          )
+        }
+
+        totalRecords += data.total_records
+        attackCount += data.attack_count
+        normalCount += data.normal_count
+
+        Object.entries(data.category_counts).forEach(
+          ([category, count]) => {
+            categoryCounts[category] =
+              (categoryCounts[category] || 0) + Number(count)
+          }
+        )
+
+        for (const prediction of data.predictions) {
+          const fullPrediction = {
+            ...prediction,
+            record: totalRecords - data.total_records + prediction.record
+          }
+
+          allPredictions.push(fullPrediction)
+
+          if (samplePredictions.length < 20) {
+            samplePredictions.push(fullPrediction)
+          }
+        }
+
+        setProgress(
+          `Analyzed ${totalRecords.toLocaleString()} records...`
+        )
+
+        batch = []
+      }
+
+      const processLine = async (line: string) => {
+        if (!line.trim()) return
+
+        let cells = line.split(',').map(v => v.trim())
+
+        if (firstLine) {
+          cells[0] = cells[0].replace(/^\uFEFF/, '')
+
+          hasIndex =
+            cells[0] === '' ||
+            cells[0].toLowerCase().startsWith('unnamed')
+
+          if (hasIndex) {
+            cells = cells.slice(1)
+          }
+
+          firstLine = false
+
+          if (cells.some(v => v === '' || !Number.isFinite(Number(v)))) {
+            return
+          }
+        } else if (hasIndex) {
+          cells = cells.slice(1)
+        }
+
+        const features = cells.map(Number)
+
+        if (
+          features.length !== 194 ||
+          features.some(v => !Number.isFinite(v))
+        ) {
+          throw new Error(
+            `Invalid CSV record near record ${totalRecords + batch.length + 1}. Expected 194 numeric features.`
+          )
+        }
+
+        batch.push(features)
+
+        if (batch.length >= 500) {
+          await sendBatch()
+        }
+      }
+
+      while (true) {
+        const { value, done } = await reader.read()
+
+        if (done) break
+
+        buffer += decoder.decode(value, { stream: true })
+
+        const lines = buffer.split(/\r?\n/)
+        buffer = lines.pop() || ''
+
+        for (const line of lines) {
+          await processLine(line)
+        }
+      }
+
+      buffer += decoder.decode()
+
+      if (buffer.trim()) {
+        await processLine(buffer)
+      }
+
+      await sendBatch()
+
+      if (totalRecords === 0) {
+        throw new Error('No valid network records found in the CSV.')
+      }
+
+      setResult({
+        total_records: totalRecords,
+        attack_count: attackCount,
+        normal_count: normalCount,
+        attack_percentage: (attackCount / totalRecords) * 100,
+        normal_percentage: (normalCount / totalRecords) * 100,
+        category_counts: categoryCounts,
+        predictions: samplePredictions,
+        all_predictions: allPredictions
+      })
+
+      setProgress('Analysis complete.')
+
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Something went wrong.'
+      )
+    } finally {
+      reader?.releaseLock()
+      setRunning(false)
+    }
+  }
+
   return <>
-    <PageIntro title="Test Network Traffic" text="Evaluate your own network records using the trained demonstration models." />
-    <div className="test-layout">
-      <div>
-        <div className="mode-tabs"><button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}><Icon name="upload" />Upload CSV</button><button className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')}><Icon name="flask" />Manual input</button></div>
-        {mode === 'upload' ? <Panel className="upload-panel">
-          <div className={`drop-zone ${file ? 'has-file' : ''}`} onClick={() => fileRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); setFile(e.dataTransfer.files[0] || null); setResult(false) }}>
-            <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={e => { setFile(e.target.files?.[0] || null); setResult(false) }} />
-            <span className="upload-icon"><Icon name={file ? 'check' : 'upload'} size={28} /></span>
-            {file ? <><h3>{file.name}</h3><p>CSV ready for analysis · Estimated 1,248 records</p><Badge tone="green">File validated</Badge></> : <><h3>Drop your network traffic CSV here</h3><p>or click to browse from your computer</p><span className="file-hint">CSV only · Maximum file size 25 MB</span></>}
-          </div>
-          <div className="upload-help"><Icon name="info" /><span>Use a CSV structured with the UNSW-NB15 feature schema. This prototype does not submit data to a backend.</span></div>
-          <button className="primary full-button" disabled={!file || running} onClick={run}>{running ? <><span className="spinner" />Analyzing traffic...</> : <><Icon name="shield" />Analyze Network Traffic</>}</button>
-        </Panel> : <Panel className="manual-panel">
-          <div className="manual-head"><div><h3>Network traffic features</h3><p>Complete the relevant groups. Advanced model features are intentionally condensed.</p></div><span>0 of 15 fields</span></div>
-          <div className="accordions">{groups.map((group, idx) => <div className={`accordion ${open === idx ? 'open' : ''}`} key={group[0]}>
-            <button onClick={() => setOpen(open === idx ? -1 : idx)}><span><i><Icon name={['database', 'pulse', 'chart', 'grid', 'history'][idx] as IconName} /></i><span><b>{group[0]}</b><small>{group[1]}</small></span></span><Icon name="chevron" /></button>
-            {open === idx && <div className="accordion-body">{group[2].map((label, i) => <label key={label}><span>{label}</span>{label === 'Protocol' || label === 'Connection state' || label === 'Service' ? <select><option>Select value</option><option>TCP</option><option>UDP</option></select> : <input type="number" placeholder={i === 0 ? 'e.g. 0.42' : 'Enter value'} />}</label>)}</div>}
-          </div>)}</div>
-          <button className="primary full-button" onClick={run}>{running ? <><span className="spinner" />Running detection...</> : <><Icon name="shield" />Run Detection</>}</button>
-        </Panel>}
-      </div>
-      <div>
-        <Panel className={`result-card ${result ? 'visible' : ''}`} title="Prediction Results" subtitle={result ? 'Illustrative prototype output' : 'Awaiting network traffic'}>
-          {result ? <><div className="result-success"><span><Icon name="warning" size={30} /></span><p>Binary classification</p><h2>Attack detected</h2><Badge tone="red">Exploits · 96.8%</Badge></div>
-            <div className="result-details"><div><span>Binary model</span><b>Random Forest</b></div><div><span>Multiclass model</span><b>Tuned Decision Tree</b></div><div><span>Records processed</span><b>{mode === 'upload' ? '1,248' : '1'}</b></div><div><span>Result source</span><b>Demo simulation</b></div></div><div className="disclaimer"><Icon name="info" />This result demonstrates the interface only and was not produced by a connected model.</div></> : <div className="empty-state"><span><Icon name="shield" size={36} /></span><h3>No analysis yet</h3><p>Upload a CSV or enter network traffic features to view classification results.</p></div>}
-        </Panel>
-        <Panel title="Accepted data" className="accepted"><ul><li><Icon name="check" />UNSW-NB15-aligned CSV structure</li><li><Icon name="check" />One or multiple network records</li><li><Icon name="check" />Numeric and categorical features</li></ul></Panel>
-      </div>
+    <PageIntro
+      title="Test Network Traffic"
+      text="Analyze network traffic records using your trained machine learning models."
+    />
+
+    <div className="model-tabs">
+      <button
+        className={mode === 'upload' ? 'active' : ''}
+        onClick={() => {
+          setMode('upload')
+          setResult(null)
+          setError('')
+        }}
+      >
+        <Icon name="upload" /> CSV Upload
+      </button>
+
+      <button
+        className={mode === 'manual' ? 'active' : ''}
+        onClick={() => {
+          setMode('manual')
+          setResult(null)
+          setError('')
+          loadOptions()
+        }}
+      >
+        <Icon name="flask" /> Manual Input
+      </button>
     </div>
+
+    {mode === 'upload' ? (
+      <div className="test-layout">
+        <div>
+          <Panel className="upload-panel">
+            <div
+              className={`drop-zone ${file ? 'has-file' : ''}`}
+              onClick={() => fileRef.current?.click()}
+            >
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".csv,text/csv"
+                hidden
+                onChange={e => {
+                  setFile(e.target.files?.[0] || null)
+                  setResult(null)
+                  setError('')
+                  setProgress('')
+                }}
+              />
+
+              <span className="upload-icon">
+                <Icon name={file ? 'check' : 'upload'} size={28} />
+              </span>
+
+              {file ? (
+                <>
+                  <h3>{file.name}</h3>
+                  <p>CSV selected and ready for analysis</p>
+                  <Badge tone="green">File selected</Badge>
+                </>
+              ) : (
+                <>
+                  <h3>Upload preprocessed network traffic CSV</h3>
+                  <p>Click to browse your computer</p>
+                  <span className="file-hint">
+                    CSV only · 194 numeric features required
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="upload-help">
+              <Icon name="info" />
+              <span>
+                All valid records will be analyzed in batches of 500
+                using your live Python backend.
+              </span>
+            </div>
+
+            {progress && <p>{progress}</p>}
+
+            <button
+              className="primary full-button"
+              disabled={!file || running}
+              onClick={run}
+            >
+              {running ? (
+                <>
+                  <span className="spinner" />
+                  Analyzing traffic...
+                </>
+              ) : (
+                <>
+                  <Icon name="shield" />
+                  Analyze Network Traffic
+                </>
+              )}
+            </button>
+          </Panel>
+        </div>
+
+        <div>
+          <Panel
+            className={`result-card ${result || error ? 'visible' : ''}`}
+            title="Prediction Results"
+            subtitle={result ? 'Full dataset analysis' : 'Awaiting network traffic'}
+          >
+            {result ? (
+              <PredictionResult result={result} exportCSV={exportCSV} />
+            ) : error ? (
+              <div className="empty-state">
+                <span><Icon name="warning" size={36} /></span>
+                <h3>Prediction failed</h3>
+                <p>{error}</p>
+              </div>
+            ) : (
+              <div className="empty-state">
+                <span><Icon name="shield" size={36} /></span>
+                <h3>No analysis yet</h3>
+                <p>
+                  Upload a preprocessed CSV to analyze its network traffic records.
+                </p>
+              </div>
+            )}
+          </Panel>
+        </div>
+      </div>
+    ) : (
+      <div className="test-layout">
+        <div>
+          <Panel
+            className="upload-panel manual-panel"
+            title="Manual Traffic Analysis"
+            subtitle="Configure network traffic features for individual prediction."
+          >
+            {loadingOptions ? (
+              <div className="empty-state">
+                <span className="spinner" />
+                <p>Loading network feature options...</p>
+              </div>
+            ) : options ? (
+              <>
+                <div className="manual-progress">
+                  <div className="manual-progress-top">
+                    <div>
+                      <strong>Input completion</strong>
+                      <p>Complete the traffic feature fields below.</p>
+                    </div>
+                    <b>{completedFields}/{totalFields}</b>
+                  </div>
+
+                  <div className="manual-progress-track">
+                    <div
+                      className="manual-progress-fill"
+                      style={{
+                        width: `${totalFields ? completedFields / totalFields * 100 : 0}%`
+                      }}
+                    />
+                  </div>
+                  <span>
+                    {totalFields
+                      ? Math.round(completedFields / totalFields * 100)
+                      : 0}% completed
+                  </span>
+                </div>
+
+                <div className="manual-section">
+                  <div className="manual-section-heading">
+                    <div>
+                      <h3>Connection Information</h3>
+                      <p>Identify the protocol, service and connection state.</p>
+                    </div>
+                    <Badge tone="blue">Required</Badge>
+                  </div>
+
+                  <div className="manual-grid">
+                    {Object.entries(options.categorical).map(
+                      ([field, values]: [string, any]) => (
+                        <label className="manual-field" key={field}>
+                          <span>{categoricalLabels[field] || field}</span>
+                          <select
+                            value={manualRecord[field] || ''}
+                            onChange={e => updateField(field, e.target.value)}
+                          >
+                            {values.map((value: string) => (
+                              <option key={value} value={value}>
+                                {value}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {featureGroups.map((group, index) => {
+                  const completed = group.fields.filter(
+                    field =>
+                      manualRecord[field] !== '' &&
+                      manualRecord[field] !== undefined
+                  ).length
+
+                  return (
+                    <details
+                      className="manual-accordion"
+                      key={group.title}
+                      open={index === 0}
+                    >
+                      <summary>
+                        <div className="manual-group-info">
+                          <strong>{group.title}</strong>
+                          <span>{group.description}</span>
+                        </div>
+
+                        <div className="manual-group-status">
+                          <span>{completed}/{group.fields.length}</span>
+                          <Icon name="chevron" />
+                        </div>
+                      </summary>
+
+                      <div className="manual-grid manual-group-fields">
+                        {group.fields.map(field => (
+                          <label className="manual-field" key={field}>
+                            <span>{fieldLabels[field] || field}</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={manualRecord[field] || ''}
+                              placeholder="Enter value"
+                              onChange={e =>
+                                updateField(field, e.target.value)
+                              }
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </details>
+                  )
+                })}
+
+                <div className="manual-section">
+                  <div className="manual-section-heading">
+                    <div>
+                      <h3>Additional Features</h3>
+                      <p>Configure binary network indicators.</p>
+                    </div>
+                  </div>
+
+                  <div className="manual-grid">
+                    {binaryFields.map(field => (
+                      <label className="manual-field" key={field}>
+                        <span>
+                          {field === 'is_ftp_login'
+                            ? 'FTP Login'
+                            : 'Same IP and Port'}
+                        </span>
+                        <select
+                          value={manualRecord[field] || '0'}
+                          onChange={e =>
+                            updateField(field, e.target.value)
+                          }
+                        >
+                          <option value="0">No</option>
+                          <option value="1">Yes</option>
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="manual-submit">
+                  <div>
+                    <strong>Ready to analyze?</strong>
+                    <p>
+                      {completedFields === totalFields
+                        ? 'All fields have been completed.'
+                        : `${totalFields - completedFields} fields remaining.`}
+                    </p>
+                  </div>
+
+                  <button
+                    className="primary full-button"
+                    disabled={running || completedFields !== totalFields}
+                    onClick={runManual}
+                  >
+                    {running ? (
+                      <>
+                        <span className="spinner" />
+                        Analyzing...
+                      </>
+                    ) : (
+                      <>
+                        <Icon name="shield" />
+                        Run Detection
+                      </>
+                    )}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="empty-state">
+                <h3>Could not load input options</h3>
+                <p>{error || 'Check that the backend is running.'}</p>
+                <button className="secondary" onClick={loadOptions}>
+                  Retry
+                </button>
+              </div>
+            )}
+          </Panel>
+        </div>
+
+        <div>
+          <Panel
+            className={`result-card ${result || error ? 'visible' : ''}`}
+            title="Prediction Results"
+            subtitle={result ? 'Manual record analysis' : 'Awaiting network traffic'}
+          >
+            {result ? (
+              <PredictionResult result={result} exportCSV={exportCSV} />
+            ) : error ? (
+              <div className="empty-state">
+                <span><Icon name="warning" size={36} /></span>
+                <h3>Prediction failed</h3>
+                <p>{error}</p>
+              </div>
+            ) : (
+              <div className="empty-state">
+                <span><Icon name="shield" size={36} /></span>
+                <h3>No analysis yet</h3>
+                <p>
+                  Complete the network traffic information to generate a prediction.
+                </p>
+              </div>
+            )}
+          </Panel>
+        </div>
+      </div>
+    )}
   </>
 }
+
+
+
+
+function PredictionResult({
+  result,
+  exportCSV
+}: {
+  result: any
+  exportCSV: () => void
+}) {
+  return (
+    <>
+      <div className="result-success">
+        <span>
+          <Icon name="shield" size={30} />
+        </span>
+        <p>Total records analyzed</p>
+        <h2>{result.total_records.toLocaleString()}</h2>
+        <Badge tone="green">Analysis complete</Badge>
+      </div>
+
+      <div className="result-details">
+        <div>
+          <span>Attacks detected</span>
+          <b>{result.attack_count.toLocaleString()}</b>
+        </div>
+        <div>
+          <span>Normal records</span>
+          <b>{result.normal_count.toLocaleString()}</b>
+        </div>
+        <div>
+          <span>Attack percentage</span>
+          <b>{result.attack_percentage.toFixed(2)}%</b>
+        </div>
+        <div>
+          <span>Normal percentage</span>
+          <b>{result.normal_percentage.toFixed(2)}%</b>
+        </div>
+        <div>
+          <span>Result source</span>
+          <b>Live Python API</b>
+        </div>
+      </div>
+
+      <div className="result-details">
+        <div>
+          <span>Attack category distribution</span>
+          <b></b>
+        </div>
+
+        {Object.entries(result.category_counts || {}).map(
+          ([category, count]: [string, any]) => (
+            <div key={category}>
+              <span>{category}</span>
+              <b>{count.toLocaleString()}</b>
+            </div>
+          )
+        )}
+      </div>
+
+      <div className="result-details">
+        <div>
+          <span>Individual predictions (first 20)</span>
+          <b></b>
+        </div>
+
+        {result.predictions.map((prediction: any) => {
+          const probability = Number(prediction.attack_probability) * 100
+
+          return (
+            <div key={prediction.record}>
+              <span>
+                Record {prediction.record} · {prediction.attack_category}
+                <small style={{ display: 'block', marginTop: 5, color: '#8ba3bd' }}>
+                  Attack probability: {probability.toFixed(2)}%
+                </small>
+              </span>
+              <b>{prediction.classification}</b>
+            </div>
+          )
+        })}
+
+        <button
+          className="primary full-button"
+          onClick={exportCSV}
+        >
+          <Icon name="upload" />
+          Export predictions as CSV
+        </button>
+      </div>
+    </>
+  )
+}
+
+
+
+
 
 function Gauge({ value, label, tone = 'blue' }: { value: string; label: string; tone?: string }) {
   return <div className={`gauge gauge-${tone}`}><div className="gauge-ring"><strong>{value}</strong></div><span>{label}</span></div>
@@ -351,24 +1223,173 @@ function Logo() {
   return <div className="brand-mark"><svg viewBox="0 0 40 44" fill="none"><path d="M20 2 36 8v12c0 11-6.6 18-16 22C10.6 38 4 31 4 20V8L20 2Z" stroke="currentColor" strokeWidth="2" /><path d="m11 16 9-6 9 6v10l-9 7-9-7V16Z" stroke="currentColor" strokeWidth="2" /><circle cx="20" cy="21" r="3" fill="currentColor" /></svg></div>
 }
 
+
 export default function App() {
-  const [page, setPage] = useState('Overview')
-  const [sidebar, setSidebar] = useState(false)
-  const Current = page === 'Traffic Analysis' ? TrafficAnalysis : page === 'Intrusion Detection' ? IntrusionDetection : page === 'Test Network Traffic' ? TestTraffic : page === 'Model Performance' ? ModelPerformance : page === 'Detection History' ? DetectionHistory : SettingsPage
-  const go = (p: string) => { setPage(p); setSidebar(false); window.scrollTo({ top: 0, behavior: 'smooth' }) }
-  return <div className="app-shell">
-    {sidebar && <div className="mobile-overlay" onClick={() => setSidebar(false)} />}
-    <aside className={`sidebar ${sidebar ? 'mobile-open' : ''}`}>
-      <div className="brand"><Logo /><div><strong>NEXUS</strong><span>NIDS</span><small>AI SECURITY PLATFORM</small></div></div>
-      <div className="nav-label">MONITORING</div><nav>{nav.slice(0, 6).map(([label, icon]) => <button key={label} className={page === label ? 'active' : ''} onClick={() => go(label)}><Icon name={icon} /><span>{label}</span>{label === 'Detection History' && <b>8</b>}</button>)}</nav>
-      <div className="nav-label preferences">PREFERENCES</div><nav>{nav.slice(6).map(([label, icon]) => <button key={label} className={page === label ? 'active' : ''} onClick={() => go(label)}><Icon name={icon} /><span>{label}</span></button>)}</nav>
-      <div className="sidebar-bottom"><div className="system-status"><span className="status-pulse" /><div><b>System operational</b><small>Models ready · Demo mode</small></div></div><div className="profile"><div className="avatar">AM</div><div><b>Alex Morgan</b><span>Security Analyst</span></div><button>•••</button></div></div>
-    </aside>
-    <div className="main-shell">
-      <header className="topbar"><div className="top-title"><button className="menu-button" onClick={() => setSidebar(true)}><Icon name="menu" /></button><div><span>Dashboard <b>/</b></span><strong>{page}</strong></div></div><div className="top-actions"><div className="global-search"><Icon name="search" /><input placeholder="Search records, attacks..." /><kbd>⌘ K</kbd></div><button className="date-button"><Icon name="calendar" /><span>May 12 – May 18, 2025</span></button><button className="notification"><Icon name="bell" /><i /></button><div className="top-avatar">AM</div></div></header>
-      <main>
-      {page === 'Overview' ? <Overview go={go} /> : <Current />}
-      </main>
+  return (
+    <div className="app-shell">
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="brand">
+            <Logo />
+            <div>
+              <strong>NEXUS</strong>
+              <span>NIDS</span>
+              <small>AI NETWORK SECURITY</small>
+            </div>
+          </div>
+          <div className="top-actions">
+            <span className="badge badge-green">
+              <i /> Models loaded
+            </span>
+          </div>
+        </header>
+
+        <main>
+          <section className="welcome">
+            <div>
+              <span className="demo-tag">NETWORK SECURITY · MACHINE LEARNING</span>
+              <h1>Network Intrusion Detection System</h1>
+              <p>
+                An intelligent two-stage detection system that identifies
+                malicious network traffic and classifies potential attacks.
+              </p>
+            </div>
+          </section>
+
+          <section className="metrics">
+            <div className="metric">
+              <div className="metric-top">
+                <span className="metric-icon">▦</span>
+              </div>
+              <strong>175,341</strong>
+              <h3>Training Records</h3>
+              <p>UNSW-NB15 training dataset</p>
+            </div>
+
+            <div className="metric metric-violet">
+              <div className="metric-top">
+                <span className="metric-icon">▤</span>
+              </div>
+              <strong>82,332</strong>
+              <h3>Test Records</h3>
+              <p>Held-out test dataset</p>
+            </div>
+
+            <div className="metric metric-green">
+              <div className="metric-top">
+                <span className="metric-icon">⌘</span>
+              </div>
+              <strong>194</strong>
+              <h3>Processed Features</h3>
+              <p>Features used by the models</p>
+            </div>
+
+            <div className="metric metric-red">
+              <div className="metric-top">
+                <span className="metric-icon">◈</span>
+              </div>
+              <strong>2</strong>
+              <h3>ML Models</h3>
+              <p>Binary and multiclass detection</p>
+            </div>
+          </section>
+
+          <section style={{ marginBottom: 24 }}>
+            <div className="page-intro">
+              <div>
+                <h1>Traffic Analysis</h1>
+                <p>Upload network traffic data to analyse and detect intrusions.</p>
+              </div>
+            </div>
+            <TestTraffic />
+          </section>
+
+          <section className="panel" style={{ marginBottom: 14 }}>
+            <div className="panel-head">
+              <div>
+                <h3>Detection Architecture</h3>
+                <p>Two-stage machine learning classification pipeline</p>
+              </div>
+              <span className="badge badge-blue">194 features</span>
+            </div>
+
+            <div className="settings-grid">
+              <div className="panel">
+                <div className="stage-title">
+                  <span className="model-icon">01</span>
+                  <div>
+                    <h2>Binary Classification</h2>
+                    <p>Random Forest Classifier</p>
+                  </div>
+                </div>
+                <p style={{ color: '#7f96af', fontSize: 11, lineHeight: 1.8, marginTop: 16 }}>
+                  Analyses incoming network traffic and determines whether
+                  each record represents normal activity or a potential attack.
+                </p>
+                <span className="badge badge-blue">Normal / Attack</span>
+              </div>
+
+              <div className="panel">
+                <div className="stage-title">
+                  <span className="model-icon violet">02</span>
+                  <div>
+                    <h2>Multiclass Classification</h2>
+                    <p>Tuned Decision Tree Classifier</p>
+                  </div>
+                </div>
+                <p style={{ color: '#7f96af', fontSize: 11, lineHeight: 1.8, marginTop: 16 }}>
+                  Further classifies traffic identified as an attack into
+                  its predicted attack category.
+                </p>
+                <span className="badge badge-violet">Attack category prediction</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="panel" style={{ marginBottom: 14 }}>
+            <div className="panel-head">
+              <div>
+                <h3>Dataset Information</h3>
+                <p>Data used to train and evaluate NEXUS NIDS</p>
+              </div>
+              <span className="badge badge-green">UNSW-NB15</span>
+            </div>
+            <div className="info-cards">
+              <div>
+                <span>▦</span>
+                <div>
+                  <b>UNSW-NB15 Dataset</b>
+                  <small>Network traffic dataset containing normal and attack activity</small>
+                </div>
+              </div>
+              <div>
+                <span>⚙</span>
+                <div>
+                  <b>Preprocessing</b>
+                  <small>Numerical scaling and categorical one-hot encoding</small>
+                </div>
+              </div>
+              <div>
+                <span>⇄</span>
+                <div>
+                  <b>Feature Pipeline</b>
+                  <small>Training-fitted preprocessing applied to test data</small>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <footer style={{
+            padding: '22px 0',
+            textAlign: 'center',
+            color: '#58718a',
+            fontSize: 10
+          }}>
+            NEXUS NIDS · Network Intrusion Detection System · GIKI
+          </footer>
+        </main>
+      </div>
     </div>
-  </div>
+  )
 }
+
